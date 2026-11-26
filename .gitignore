@@ -1,0 +1,14 @@
+# CAD / Eagle
+*.b#*
+*.s#*
+*.l#*
+
+# Arduino / ESP32 build
+build/
+*.bin
+*.hex
+*.elf
+
+# System
+.DS_Store
+Thumbs.db
