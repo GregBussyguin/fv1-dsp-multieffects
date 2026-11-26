@@ -1,0 +1,138 @@
+;POT0 wave shape
+;POT1 depth
+;POT2 speed
+;set up LFOs, only at start up
+
+equ sine reg0         ; 'sine'  -> reg0 : registrador para armazenar forma de onda senoidal
+equ tri reg1          ; 'tri'   -> reg1 : registrador para forma triangular
+equ rampup reg2       ; 'rampup'-> reg2 : rampa crescente
+equ rampdown reg3     ; 'rampdown'-> reg3 : rampa decrescente
+equ square reg4       ; 'square'-> reg4 : forma tipo quadrada
+equ hypsin reg5       ; 'hypsin'-> reg5 : "hiper-triangle" / forma modificada
+equ trap reg6         ; 'trap'  -> reg6 : trapezóide
+equ hump reg7         ; 'hump'  -> reg7 : "humps" (picos retificados)
+equ wave reg8         ; 'wave'  -> reg8 : registrador selecionado final da forma de onda
+
+skp run, START        ; Se já em modo RUN (não é cold start), pula a inicialização e vai para START
+wlds   sin0,0,16384   ; Carrega tabela sin0 (lookup table) começando em 0 com comprimento 16384 — LFO 1
+wlds   sin1,0,16384   ; Carrega tabela sin1 com mesmo comprimento — LFO 2 (para formas derivadas)
+wldr   rmp0,0,4096    ; Inicializa rmp0 (ramp oscillator) com comprimento 4096 — usado para ramps
+
+START:
+
+;get LFO speed from POT2
+
+ldax pot2             ; Lê POT2 (controle de velocidade do LFO) para ACC
+sof 0.985,0.015       ; Scale/offset: mapeia pot2 para intervalo adequado (ex.: 0.015..1.0) para taxas
+wrax   rmp0_rate,1    ; Escreve valor no registrador de taxa de rmp0 e incrementa ponteiro (rmp0_rate)
+sof 0.7849,0          ; Ajusta ACC para novo intervalo (afina mapeamento)
+wrax sin0_rate,1      ; Define a taxa de sin0 (LFO 1) com o valor atual e incrementa
+sof 0.5,0             ; Ainda ajusta ACC (mapeamento distinto para sin1)
+wrax sin1_rate,0      ; Define a taxa de sin1 (LFO 2) e limpa ACC
+
+cho   rdal,sin0       ; Carrega valor atual de sin0 (lookup) em ACC através de CHO (read aligned)
+sof 1,0.5             ; Ajuste: multiplica por 1 (sem mudança) e adiciona 0.5 -> desloca a onda para cima
+wrax sine,0           ; Escreve o valor resultante em 'sine' (reg0) e limpa ACC ; -> forma senoidal
+
+cho rdal,sin1         ; Lê valor de sin1 (para gerar formas derivadas)
+absa                  ; Aplica valor absoluto (retifica) — base para tri/hip/rectified shapes
+sof -2,0.999          ; Escala/inverte e aplica ganho para moldar a curva (parte do tratamento)
+sof 1,0.001           ; Pequeno offset final para estabilidade numérica
+wrax hypsin,1         ; Armazena o resultado em 'hypsin' (reg5) e incrementa ; -> "hyper triangle"
+
+sof -1,0.999          ; Multiplica por -1 e aplica ganho/offset (inverte sinal e ajusta)
+sof 1,0.001           ; Offset final pequeno
+wrax hump,0           ; Escreve em 'hump' (reg7) ; -> picos (rectified sine humps)
+
+cho rdal,rmp0         ; Lê o valor corrente do rmp0 (rampa) em ACC
+sof -2,0.999          ; Processa para formar rampa decrescente (escala/inverte)
+sof 1,0.001           ; Offset pequeno para estabilidade
+wrax rampdown,1       ; Armazena em 'rampdown' (reg3) e incrementa ; -> rampa descendente
+
+sof -1,0.999          ; Inverte e ajusta para criar rampa crescente (outra etapa)
+sof 1,0.001           ; Offset pequeno
+wrax rampup,1         ; Armazena em 'rampup' (reg2) e incrementa ; -> rampa ascendente
+
+sof 1,-0.5            ; Multiplica por 1 e subtrai 0.5 — centraliza a onda em torno de zero
+absa                  ; Valor absoluto -> transforma numa forma triangular simétrica
+sof -2,0.999          ; Ajustes para definição do tri (escala/inverte)
+sof 1,0.001           ; Offset final
+wrax tri,1            ; Armazena na variável 'tri' (reg1) e incrementa ; -> forma triangular
+
+sof 1,-0.5            ; Centraliza novamente a forma (pré-processo para trapezoide)
+sof -2,0              ; Escala forte para achatar bordas (primeira aproximação)
+sof -2,0              ; Segunda escala para acentuar achatamento
+sof 0.5,0.5           ; Ajuste final para montar o trap (escala e offset)
+wrax trap,1           ; Armazena em 'trap' (reg6) ; -> trapezóide aproximado
+
+sof 1,-0.5            ; Centraliza para preparar aproximação para 'square'
+sof -2,0              ; Várias etapas de 'sof -2,0' para achatar as laterais (quantizar/alisar)
+sof -2,0
+sof -2,0
+sof -2,0
+sof -2,0
+sof 0.5,0.5           ; Ajuste final de escala/offset para dar nível alto/baixo
+wrax square,0         ; Armazena em 'square' (reg4) ; -> forma tipo quadrada (mais sofs = bordas mais retas)
+
+ldax pot0             ; Lê POT0 (seleção de forma de onda) para ACC
+and %01110000_00000000_00000000 ; Mascara bits de POT0 para escolher entre 8 zonas (extrai grupo de bits relevante)
+skp zro,ONE           ; Se resultado != 0, pula para ONE (teste do primeiro bit de seleção)
+sof 1,-0.125          ; Se foi zero aqui, aplica ajuste para passar para próximo teste (ajuste por etapas)
+skp zro,TWO           ; Se não zero, pula para TWO
+sof 1,-0.125          ; Continua ajuste em cascata
+skp zro,THREE
+sof 1,-0.125
+skp zro,FOUR
+sof 1,-0.125
+skp zro,FIVE
+sof 1,-0.125
+skp zro,SIX
+sof 1,-0.125
+skp zro,SEVEN
+
+EIGHT:
+ldax square           ; Caso nenhum dos bits anteriores tenha sido setado, cai aqui: carrega 'square'
+wrax wave,0           ; Move 'square' para 'wave' (registrador selecionado final) e limpa ACC
+skp zro,TREM          ; Salta para TREM para aplicar LFO depth e output
+
+ONE:
+ldax sine             ; Se o primeiro teste selecionou ONE: carrega 'sine'
+wrax wave,0           ; Escreve 'sine' em 'wave'
+skp zro,TREM
+
+TWO:
+ldax hump             ; Se TWO selecionado: carrega 'hump'
+wrax wave,0
+skp zro,TREM
+
+THREE:
+ldax hypsin           ; Se THREE selecionado: carrega 'hypsin'
+wrax wave,0
+skp zro,TREM
+
+FOUR:
+ldax tri              ; Se FOUR selecionado: carrega 'tri'
+wrax wave,0
+skp zro,TREM
+
+FIVE:
+ldax rampup           ; Se FIVE selecionado: carrega 'rampup'
+wrax wave,0
+skp zro,TREM
+
+SIX:
+ldax rampdown         ; Se SIX selecionado: carrega 'rampdown'
+wrax wave,0
+skp zro,TREM
+
+SEVEN:
+ldax trap             ; Se SEVEN selecionado: carrega 'trap'
+wrax wave,0
+skp zro,TREM
+
+TREM:
+ldax wave             ; Lê a forma selecionada (final) para ACC
+mulx pot1             ; Multiplica pelo POT1 (depth) -> controla profundidade do LFO (0..1)
+sof -1,0.99           ; Escala/offset para mapear profundidade ao ganho final (p.ex. para atenuar leve)
+mulx adcl             ; Modula/escala pelo sinal de entrada ADCL (amplitude dependente do áudio) -> aplicação do LFO
+wrax dacl,0           ; Escreve o resultado no DAC esquerdo (DACL) e limpa ACC ; saída do efeito LFO

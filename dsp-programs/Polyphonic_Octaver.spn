@@ -1,0 +1,70 @@
+delayd mem 4096       ; Reserva um bloco de memória de 4096 endereços para o delay principal (buffer de atraso)
+temp   mem 1           ; Reserva 1 posição de memória temporária para cálculos intermediários
+
+;-----------------------------------------------
+; Pula o bloco de inicialização (executado apenas uma vez)
+;-----------------------------------------------
+skp run,START          ; Quando o programa já está rodando (run mode), pula para START
+
+;-----------------------------------------------
+; Configuração dos osciladores de leitura (LFOs/RAMPs)
+;-----------------------------------------------
+wldr RMP0,16384,4096   ; Define RMP0 com incremento +16384 e tamanho 4096 (rampa ascendente)
+wldr RMP1,-8192,4096   ; Define RMP1 com incremento -8192 e tamanho 4096 (rampa descendente)
+
+;-----------------------------------------------
+; Início do loop principal do programa
+;-----------------------------------------------
+START:
+
+;===============================================
+; Escrita e leitura básica do sinal de entrada (canal esquerdo)
+;===============================================
+
+ldax ADCL              ; Lê o sinal de entrada do canal esquerdo (ADC Left) para o acumulador
+wra delayd,0           ; Escreve o valor no início do buffer de delay e limpa o ACC (zera o acumulador)
+
+ldax ADCL              ; Lê novamente o sinal de entrada do canal esquerdo
+wra delayd+512,0       ; Escreve em uma segunda posição do buffer (offset de 512 amostras)
+
+;===============================================
+; PRIMEIRA MODULAÇÃO DE DELAY (usando RMP0)
+;===============================================
+
+; Leitura de endereços variáveis de delay (com e sem compensação de interpolação)
+cho rda,RMP0,REG|COMPC,delayd      ; Lê do delay com rampa RMP0 e compensação (COMPC) — resultado no REG
+cho rda,RMP0,,delayd+1             ; Lê novamente sem compensação (delayd+1)
+wra temp,0                         ; Escreve no registrador temporário
+
+cho rda,RMP0,RPTR2|COMPC,delayd    ; Segunda leitura com o ponteiro 2 e compensação
+cho rda,RMP0,RPTR2,delayd+1        ; Segunda leitura sem compensação
+cho sof,RMP0,NA|COMPC,0            ; Finaliza operação do oscilador (sem escrita)
+cho rda,RMP0,NA,temp               ; Lê o valor temporário de volta
+mulx POT1                          ; Multiplica pelo potenciômetro 1 (controle de nível)
+wrax REG0,0                        ; Armazena o resultado em REG0
+
+;===============================================
+; SEGUNDA MODULAÇÃO DE DELAY (usando RMP1)
+;===============================================
+
+cho rda,RMP1,REG|COMPC,delayd      ; Lê do delay com a segunda rampa (RMP1) e compensação
+cho rda,RMP1,,delayd+1             ; Lê sem compensação
+wra temp,0                         ; Escreve em temp
+
+cho rda,RMP1,RPTR2|COMPC,delayd    ; Leitura com o segundo ponteiro e compensação
+cho rda,RMP1,RPTR2,delayd+1        ; Leitura sem compensação
+cho sof,RMP1,NA|COMPC,0            ; Finaliza operação do segundo oscilador
+cho rda,RMP1,NA,temp               ; Lê novamente de temp
+mulx POT2                          ; Multiplica pelo potenciômetro 2 (controle de mix ou feedback)
+wrax REG1,0                        ; Armazena em REG1
+
+;===============================================
+; COMBINAÇÃO FINAL E SAÍDA ESTÉREO
+;===============================================
+
+ldax ADCL              ; Lê novamente o sinal direto da entrada (canal esquerdo)
+mulx POT0              ; Multiplica pelo potenciômetro 0 (controle de sinal direto - dry)
+rdax REG0,1.0          ; Soma o sinal do primeiro delay (100%)
+rdax REG1,1.0          ; Soma o sinal do segundo delay (100%)
+wrax DACL,0            ; Escreve no DAC esquerdo (saída L)
+wrax DACR,0            ; Escreve no DAC direito (saída R) — aqui, idêntica à esquerda (mono para estéreo)

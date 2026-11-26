@@ -1,0 +1,131 @@
+;---------------------------------------------
+; Pot 0: Delay Time         (tempo de atraso)
+; Pot 1: Feedback / Tone    (intensidade de realimentação / brilho)
+; Pot 2: Mix                (nível entre sinal limpo e processado)
+;---------------------------------------------
+
+;------ Pot 0 (controle de delay)
+RDAX POT0,1.0000000000        ; lê potenciômetro 0
+SOF 0.8000000000,0.2000000000 ; ajusta escala e offset (range de 0.2–1.0)
+WRAX REG1,0.0000000000        ; salva em REG1
+
+;------ Smoother (suaviza variação do pot para evitar clicks)
+RDAX REG1,1.0000000000
+RDFX REG2,0.0028321367        ; filtro de suavização
+WRAX REG2,0.0000000000        ; resultado em REG2
+
+;---------------------------------------------
+; BLOCO PRINCIPAL – Simulação MN3011
+;---------------------------------------------
+RDAX REG0,0.7079457844        ; lê realimentação anterior (atenuada -3dB)
+MULX POT1                     ; multiplica pelo controle de feedback (ou brilho)
+RDAX ADCL,0.7079457844        ; adiciona sinal de entrada (left channel)
+WRA 0,0.0                     ; escreve na RAM (início do delay buffer)
+CLR
+OR $007FFF00                  ; máscara do ponteiro
+MULX REG2                     ; aplica variação de tempo de delay (Pot0)
+WRAX REG5,1.0000000000        ; salva tempo escalonado em REG5
+
+;------ Caminho 1: primeira leitura de delay (tap curto)
+SOF 0.9137893677,0.0481246948
+WRAX ADDR_PTR,0.0000000000
+RMPA 0.3981071705534972       ; leitura com ganho fracionário
+WRAX REG4,0.0000000000        ; salva em REG4 (tap 1)
+RMPA 1.0
+WRAX REG3,0.0000000000        ; salva em REG3 (tap 2)
+
+;------ Taps subsequentes (vários delays internos do MN3011)
+RDAX REG5,1.0000000000
+SOF 0.1087321487,0.0057532622
+WRAX ADDR_PTR,0.0000000000
+RMPA 0.8912509381337456
+RDAX REG4,1.0000000000
+WRAX REG4,0.0000000000
+
+RDAX REG5,1.0000000000
+SOF 0.1817693992,0.0095973281
+WRAX ADDR_PTR,0.0000000000
+RMPA 0.7079457843841379
+RDAX REG4,1.0000000000
+WRAX REG4,0.0000000000
+
+RDAX REG5,1.0000000000
+SOF 0.3278439013,0.0172854598
+WRAX ADDR_PTR,0.0000000000
+RMPA 0.6309573444801932
+RDAX REG4,1.0000000000
+WRAX REG4,0.0000000000
+
+RDAX REG5,1.0000000000
+SOF 0.4739184043,0.0249735915
+WRAX ADDR_PTR,0.0000000000
+RMPA 0.5623413251903491
+RDAX REG4,1.0000000000
+WRAX REG4,0.0000000000
+
+RDAX REG5,1.0000000000
+SOF 0.7660674085,0.0403498549
+WRAX ADDR_PTR,0.0000000000
+RMPA 0.5011872336272722
+RDAX REG4,1.0000000000
+WRAX REG4,0.0000000000
+
+;---------------------------------------------
+; FILTRAGEM E REALIMENTAÇÃO
+;---------------------------------------------
+
+;------ LPF 1P (filtro passa-baixa 1 polo) – suaviza repetições
+RDAX REG3,1.0000000000
+RDFX REG7,0.5257329515
+WRAX REG7,0.0000000000
+
+;------ Allpass network (difusão / espessamento do som)
+RDAX REG7,1.0000000000
+RDA 31676,0.5
+WRAP 31520,-0.5
+RDA 31900,0.5
+WRAP 31677,-0.5
+RDA 32233,0.5
+WRAP 31901,-0.5
+RDA 32682,0.5
+WRAP 32234,-0.5
+WRAX REG8,0.0000000000        ; saída do allpass
+
+;------ Segundo LPF 1P (damping adicional)
+RDAX REG4,1.0000000000
+RDFX REG10,0.6090357377
+WRAX REG10,0.0000000000
+
+;---------------------------------------------
+; LFO – modulação leve (simula instabilidade analógica)
+;---------------------------------------------
+SKP RUN ,1
+WLDS 0,38,32767               ; gera LFO senoidal com frequência baixa
+CHO RDAL,0
+SOF 0.5000000000,0.5000000000 ; transforma saída do LFO em range [0–1]
+WRAX REG11,0.0000000000
+
+;------ Crossfade controlado pelo LFO (cria movimento no delay)
+RDAX REG7,-1.0000000000
+RDAX REG8,1.0000000000
+MULX REG11                    ; mistura modulada entre REG7 e REG8
+RDAX REG7,1.0000000000
+WRAX REG12,0.0000000000
+
+;------ Feedback In 1 (realimentação principal)
+RDAX REG12,1.0000000000
+WRAX REG0,0.0000000000        ; guarda para próxima iteração do loop
+
+;---------------------------------------------
+; MISTURA DRY/WET (controle via Pot2)
+;---------------------------------------------
+RDAX ADCL,-1.0000000000       ; remove sinal direto (dry)
+RDAX REG10,1.0000000000       ; adiciona sinal processado (wet)
+MULX POT2                     ; aplica controle de mix
+RDAX ADCL,1.0000000000        ; reintroduz sinal direto proporcional
+WRAX REG13,0.0000000000       ; saída final mixada
+
+;------ Saída
+RDAX REG13,1.0000000000
+WRAX DACL,1.0000000000        ; saída canal esquerdo
+WRAX DACR,0.0000000000        ; saída canal direito (mono duplicado)

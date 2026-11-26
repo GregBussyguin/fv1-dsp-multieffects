@@ -1,0 +1,168 @@
+;==============================================================
+;   EFEITO: Infinite Reverb + Pitch Freeze + LPF 4-Pole
+;   DSP: Spin FV-1
+;   Autor (original): SpinSemi / modificado
+;   Comentado por: ChatGPT (2025)
+;==============================================================
+
+;-----------------------------
+;  Potenciômetros:
+;-----------------------------
+; pot0 = tempo de reverb (até infinito)
+; pot1 = pitch → zero (freeze)
+; pot2 = filtro passa-baixa (4 polos)
+;-----------------------------
+
+;==============================================================
+; Definições de registradores (variáveis internas)
+;==============================================================
+equ	krt	reg0		; coeficiente de realimentação do reverb (reverb time)
+equ	kin	reg1		; controle de ganho de entrada (input level)
+equ	kmix	reg2		; controle de mistura (wet/dry)
+equ	lpal	reg4		; filtro LP, estágio A - canal L
+equ	lpbl	reg5		; filtro LP, estágio B - canal L
+equ	lpar	reg6		; filtro LP, estágio A - canal R
+equ	lpbr	reg7		; filtro LP, estágio B - canal R
+equ	stop	reg8		; flag de parada (freeze)
+equ	pbyp	reg9		; controle de bypass para pitch normal
+equ	pol	reg10		; sinal processado L (pitch output L)
+equ	por	reg11		; sinal processado R (pitch output R)
+equ	kfl	reg12		; coeficiente de frequência do filtro passa-baixa
+equ	temp	reg13		; registrador temporário
+equ	rmixl	reg14		; reverb mix canal L
+equ	rmixr	reg15		; reverb mix canal R
+equ	lbyp	reg16		; controle de bypass do filtro
+
+;==============================================================
+; Definições de memória (delays / allpasses)
+;==============================================================
+mem	ap1	502		; allpass 1
+mem	ap2	821		; allpass 2
+
+mem	dap1a	2204		; subdelay A1
+mem	dap1b	2701		; subdelay B1
+mem	del1	4456		; linha principal delay 1
+
+mem	dap2a	2532		; subdelay A2
+mem	dap2b	2201		; subdelay B2
+mem	del2	6325		; linha principal delay 2
+
+mem	pdelr	4096		; delay do pitch shift - canal R
+mem	pdell	4096		; delay do pitch shift - canal L
+mem	dtemp	1		; registrador temporário para operações CHO
+
+;==============================================================
+; Constantes do algoritmo
+;==============================================================
+equ	kap	0.6		; coeficiente dos allpasses (mistura)
+equ	kql	-0.2		; coeficiente Q para o filtro LP (feedback leve negativo)
+
+;==============================================================
+; Seção: Processamento dos potenciômetros
+;==============================================================
+
+;--------------------------------------------------------------
+; POT 0 - controla tempo de reverb, entrada e mix
+;--------------------------------------------------------------
+
+rdax	pot0,1.999	; lê pot0, amplifica um pouco (limita metade superior)
+wrax	kmix,0		; guarda valor como controle de mix (wet level)
+
+rdax	pot0,-1		; lê novamente pot0 invertido (0 a -1)
+sof	1,0.999		; converte para faixa +1 → 0
+sof	1.999,0		; molda curva: constante até metade, depois decresce
+wrax	kin,0		; grava como ganho de entrada (input drive)
+
+rdax	pot0,1		; lê pot0 novamente
+wrax	krt,1		; grava valor inicial do tempo de reverb
+sof	1,-0.5		; subtrai 0.5 para centralizar
+skp	gez,2		; se for >=0 (metade superior), pula 2 linhas
+sof	0,0.5		; senão, define valor fixo de 0.5 (curva de resposta)
+wrax	krt,0		; grava valor final de krt (tempo de reverb ajustado)
+
+;--------------------------------------------------------------
+; POT 1 - controla pitch to zero (freeze)
+;--------------------------------------------------------------
+
+clr			; limpa acumulador
+rdax 	pot1,0.5	; lê pot1 e reduz amplitude
+sof 	1,-0.5		; desloca faixa (-0.5 → 0)
+wrax 	rmp0_rate,0	; grava na taxa do oscilador de rampa (LFO)
+
+; Gera sinal de parada (quando pot → 0)
+rdax	pot1,1.999
+sof	-2,0
+sof	-2,0
+wrax	stop,0		; "stop" = 0 quando freeze total, 1 em operação normal
+
+; Valor de bypass (quando pitch normal)
+rdax	pot1,1
+sof	1,-1
+exp	1,0
+wrax	pbyp,0		; pbyp → 0 (freeze), 1 (ativo)
+
+;--------------------------------------------------------------
+; POT 2 - controla frequência de corte do LPF
+;--------------------------------------------------------------
+
+rdax	pot2,1
+sof	0.35,-0.35
+exp	1,0
+wrax	kfl,0		; coeficiente do filtro (frequência de corte)
+
+; Gera valor de bypass do filtro (para LP aberto)
+rdax	pot2,1
+mulx 	pot2
+mulx	pot2
+mulx	pot2
+mulx	pot2
+wrax	lbyp,0		; quanto maior o pot2, mais o LP é bypassado (som mais brilhante)
+
+;==============================================================
+; Núcleo do REVERB - twin loop Schroeder modificado
+;==============================================================
+
+rdax	adcl,0.25	; lê entrada L (reduz ganho)
+rdax	adcr,0.25	; lê entrada R
+mulx	kin		; aplica controle de entrada (input level)
+rda	ap1#,kap	; primeiro allpass
+wrap	ap1,-kap
+rda	ap2#,kap	; segundo allpass
+wrap	ap2,-kap
+wrax	temp,0		; saída dos allpasses → temp
+
+; primeira malha de reverb
+rda	del2#,1
+mulx	krt
+rdax	temp,1
+rda	dap1a#,kap
+wrap	dap1a,-kap
+rda	dap1b#,kap
+wrap	dap1b,-kap
+wra	del1,0		; escreve no delay principal 1
+
+; segunda malha
+rda	del1#,1
+mulx	krt
+rdax	temp,1
+rda	dap2a#,kap
+wrap	dap2a,-kap
+rda	dap2b#,kap
+wrap	dap2b,-kap
+wra	del2,0		; escreve no delay principal 2
+
+;==============================================================
+; Mixagem do sinal direto com o reverb
+;==============================================================
+
+rdax	adcl,-1	; inverte parte do sinal L (dry)
+rda	del1,1.9	; lê saída do delay 1 (wet)
+mulx	pot0		; intensidade do reverb proporcional ao pot0
+rdax	adcl,1		; adiciona sinal original
+wrax	rmixl,0		; saída mix L
+
+rdax	adcr,-1	; mesmo para canal R
+rda	del2,1.9
+mulx	pot0
+rdax	adcr,1
+wrax	rmixr,0		; saída m

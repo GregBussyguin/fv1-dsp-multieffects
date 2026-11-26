@@ -1,0 +1,65 @@
+;Pot0 = attack rate
+equ	in	reg1           ; 'in'  -> registrador reg1: guarda o sinal mono somado (entrada)
+equ	envlop	reg2        ; 'envlop' -> reg2: registrador usado para armazenar a envoltória (envelope)
+equ	peak	reg4         ; 'peak' -> reg4: registrador para detectar picos (diferenciação/high-pass)
+equ	trig	reg5         ; 'trig' -> reg5: registrador para o gatilho de nota (trigger)
+equ	ramp	reg6         ; 'ramp' -> reg6: registrador que contém o rampa/timer (0..1 durante attack)
+equ	attack	reg8       ; 'attack' -> reg8: registrador que armazena o tempo de attack calculado
+equ	slope	reg10        ; 'slope' -> reg10: registrador usado para integração/velocidade da rampa
+mem	delay	256	        ; Reserva 256 palavras de memória para um pequeno buffer de delay
+; 
+;sum inputs to mono:
+rdax	adcr,1            ; Lê ADCR (entrada direita) e incrementa o ponteiro de leitura (coloca em ACC)
+wra	delay,1           ; Escreve o valor lido no buffer 'delay' (head write) e incrementa ponteiro de escrita
+wrax	in,1              ; Armazena o valor lido em 'in' (reg1) e incrementa (guarda o sinal mono somado)
+; comente linha a linha
+
+; Note trigger and timer ramp
+maxx	envlop,0.9999     ; Aplica full-wave rectification + um 'max' com envlop e 0.9999:
+                       ; isto atua como um detector de envelope que mantém valor máximo (pico) com decaimento implícito
+wrax	envlop,1         ; Escreve o resultado em 'envlop' (reg2) e incrementa (armazena o envelope atual)
+rdfx	peak,0.0001      ; High-pass / diferenciador (rdfx): detecta transientes de ataque.
+                       ; 'peak' recebe a diferença (ataca alto, DC removido). 0.0001 é a constante do filtro.
+wrhx	peak, -1         ; Define shelf/ganho de alta frequência em 'peak' com parâmetro -1 (configura resposta do filtro)
+
+skp	gez,1             ; Se ACC >= 0 (GEZ) pula 1 instrução à frente — só aceita picos/positivos como gatilho
+clr                  ; Caso contrário (transiente negativo), limpa ACC (negativos a zero)
+log	1.999,0.5        ; Aplica log/exp para mapear amplitude para dB-like range; 0.5 é o offset usado aqui
+wrax	trig,0           ; Armazena valor processado em 'trig' (reg5) — este será comparado ao limiar
+
+; 
+; Reset timer on leading edge of trigger
+sof	0,0.4            ; Aplica sof (scale/offset) para definir o limiar de trigger (0 + 0.4) => threshold = 0.4
+rdax	trig,1           ; Lê o trigger salvo (reg5) e incrementa — compara ACC ao limiar
+skp	neg,NoTrig       ; Se ACC < 0 (neg) pula para NoTrig: ou seja, trigger não excedeu o limiar
+clr                  ; Se chegou aqui, trigger > threshold: limpa ACC para preparar reset
+wrax	ramp,0           ; Zera 'ramp' (reg6) — reinicia o temporizador/rampa no ataque
+wrax	envlop,0         ; Zera 'envlop' (reg2) — limpa a envoltória para começar novo ataque
+;wrax	peak,0           ; (comentado) poderia zerar também o detector de pico, se desejado
+
+rdax	attack,1         ; Lê o valor de 'attack' (reg8) e incrementa (prepara slope usando esse tempo)
+wrax	slope,0          ; Escreve o valor lido em 'slope' (reg10) e limpa ACC — slope = valor de ataque
+NoTrig:                ; Rótulo NoTrig: continua se não houve trigger (ou após reset do gatilho)
+; 
+; attack time
+rdax	pot0,1          ; Lê POT0 (controle do usuário para attack rate) e incrementa ponteiro do ADC
+log	-1,0             ; Aplica log inverso (-1,0) para mapear o pot de forma não-linear (melhor resposta perceptual)
+sof	1,0.01           ; Aplica escala/offset: multiplica por 1 e soma 0.01 -> garante mínimo não-zero
+sof	0.003,0         ; Ajuste fino: multiplica por 0.003 (reduzindo o tempo em escala) e soma 0
+wrax	attack,0        ; Armazena o resultado final em 'attack' (reg8) — tempo efetivo de attack
+; 
+clr                  ; Zera ACC para próximas leituras/integrações
+rdax	slope,1         ; Lê 'slope' (reg10) que foi escrito anteriormente (velocidade da rampa)
+rdax	ramp,1          ; Lê 'ramp' (reg6) atual e incrementa — este valor será integrado (0..1)
+skp	gez,1            ; Se ACC >= 0 (ramp >= 0) pula a próxima instrução; caso rampa fique negativa é corrigida abaixo
+clr                  ; Se ramp < 0, limpa ACC (garante non-negative ramp)
+wrax	ramp,0          ; Escreve o valor (possivelmente 0) de volta em 'ramp' (reg6)
+; 
+; Use timer to modulate delayed signal
+rda	delay+20,1       ; Lê do buffer 'delay' na posição offset +20 (pega uma amostra atrasada) e incrementa ponteiro de leitura
+mulx	ramp            ; Multiplica a amostra lida pelo valor de 'ramp' (controle de ganho dependente do tempo)
+mulx	ramp            ; Multiplica de novo por 'ramp' para aplicar uma curva não-linear (ramp^2) -> suavidade na rampa
+                       ; isto dá um envelope de ataque com curvatura (crescimento mais suave no início)
+
+wrax	dacr,1          ; Escreve o resultado final no DAC direito (saída R) e incrementa (envia áudio processado)
+wrax	dacl,0          ; Escreve o mesmo resultado no DAC esquerdo (saída L) e limpa ACC

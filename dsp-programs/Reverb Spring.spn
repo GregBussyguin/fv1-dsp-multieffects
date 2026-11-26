@@ -1,0 +1,217 @@
+; Pot0 = Tone
+; Pot1 = Reverb time
+; pot2 = Reverb level - Changed to Mix
+
+; --------------------------
+; Declaração de constantes
+; --------------------------
+
+equ	LEN1	5		; comprimento (taps) para alguns APs "chirp"
+equ	LEN2	6
+equ	LEN3	6
+equ	LEN4	7
+equ	LEN5	7
+equ	LEN6	8
+equ	KAP		-0.6	; coeficiente para os "chirp" allpass (-0.6)
+equ	KLAP	0.6		; coeficiente para allpass nos loops de reverb (0.6)
+equ	KRS		-1		; ganho shelving (reverb LPF shelf), usado com wrlx
+equ	KRF		0.55	; frequência/coeficiente para as chamadas rdfx (reverb lpf freq)
+
+; Observação:
+; - KAP e KLAP definem a resposta dos allpass; sinais negativos/positivos mudam fase
+; - KRS/KRF são usados como parâmetros de filtro shelving (i.e. wrlx/rdfx pairs)
+
+; --------------------------
+; Declaração de memória
+; --------------------------
+
+mem	lap1a	404	; buffer para allpass do reverb - posição/offsets no banco de memória
+mem	lap1b	967
+mem	d1	1445	; delay 1 (spring) — valor numérico (amostras) estimado
+                   ; comentário: você anotou "41ms=1344" — aqui usa 1445, ok
+mem	lap2a	608
+mem	lap2b	893
+mem	d2		1013	; delay 2 (spring) — aproximadamente 33ms/valor escolhido
+
+; Memória para os chirp allpasses (ap1..ap42) com tamanhos diferentes
+mem	ap1		LEN1
+mem	ap2		LEN1
+...
+mem	ap42	LEN6
+
+
+; --------------------------
+; Equates de registradores
+; --------------------------
+
+equ	mono		reg0   ; acumulador para sinal mono (entrada somada)
+equ	lp1		reg1   ; registro temporário para LPF do loop 1
+equ	lp2		reg2   ; idem para loop 2
+equ	KRT		reg3	; controle de reverb time (lido do pot1)
+equ	revin   	reg4	; sinal filtrado para reverb processing (RS127)
+equ	kfil		reg5	; coeficiente de tone (lido do pot0)
+equ	lpf1		reg6   ; coef para HPF/LPF init
+equ	hpf1		reg7
+equ	spring		reg8   ; onde guarda saída do reverb "spring" / revin filtrado
+equ	hpf		reg9
+equ	temp		reg10	; uso temporário para cálculos
+
+; --------------------------
+; Inicialização do LFO
+; --------------------------
+
+skp	run, endinit       ; pula para endinit se já está rodando (inicialização única)
+wlds	sin0,15,40	; inicializa sin0 LFO — "to smear reverb" (modulação)
+endinit:
+
+; Observação:
+; - wlds carrega tabela de onda senoidal em sin0 com amplitude e fase
+; - LFO usado mais abaixo para modular endereços (smear / chorusing do reverb)
+
+; --------------------------
+; Leitura de potenciômetros
+; --------------------------
+
+rdax pot0,1		; lê Pot0 (Tone) para ACC
+sof 0.4,0.1		; mapeia entrada [0,1] para [0.5,1.2] (parâmetros adaptados)
+wrax kfil,0		; grava kfil (reg5) — coef. de tom
+
+rdax pot1,1		; lê Pot1 (Reverb time)
+sof 0.15,0.7		; mapeia para [0.5,0.9] (observe que comentário difere — revise se quiser outro range)
+wrax KRT,0		; grava reverb time em reg3
+
+; Observação:
+; - os parâmetros do sof() determinam curva/mapping; ajuste para resposta desejada.
+; - pot2 será usado mais tarde como mix (reverb level / mix).
+
+; --------------------------
+; Soma dos inputs para mono
+; --------------------------
+
+rdax	adcl, 1		; lê o canal esquerdo ADC (adcl) — usa 1 para scaling?
+wrax	mono, 1		; guarda valor em 'mono' (reg0) — mantém o sinal dry em ACC para RS127
+
+; Observação:
+; - Se houver dois canais, tipicamente somaria adcl + adcr; aqui parece só usar adcl
+; - Comentário "CHANGED to save one code line for an extra chirp filter" sugere otimização.
+
+; =======================================================
+; Enviar para RS127 com filtro para 600Hz HPF e LPF 10kHz
+; =======================================================
+
+rdfx	lpf1 , 0.853   ; configura lpf1 (10 kHz LPF) — valor do coef
+wrlx	lpf1 , -0.5    ; shelving LPF (usa wrlx para set-up)
+rdfx	hpf1 , 0.109   ; configura hpf1 (600 Hz HPF)
+wrhx	hpf1 , -0.5    ; shelving HPF
+wrax	revin, 1      ; salva sinal (acc) em revin (reg4) para processamento do reverb
+
+; Observação:
+; - Esses pares rdfx/wrlx e rdfx/wrhx configuram filtros IIR internos do FV-1.
+; - revin conterá o sinal filtrado que entra no reverb.
+
+; --------------------------
+; Loop de Reverb (RS127 style)
+; --------------------------
+
+; Primeiro delay/reverb loop (d1)
+rda	d1#, 1	; lê saída do d1 (delay) scaled by RT? (rda lê do delay com scaling)
+mulx 	KRT	; multiplica pelo controle reverb time (reg3) - ajusta feedback
+rdfx	lp1, KRF	; aplica shelving lowpass interno no loop (coef KRF)
+wrlx	lp1, KRS
+; (Comentado) mulx lpf - tom do loop removido
+rda	lap1a#, KLAP	; passa por allpass lap1a (wrap/shift)
+wrap	lap1a, -KLAP
+rda	lap1b#, KLAP
+wrap	lap1b, -KLAP
+rdax	revin, 1	; mistura com input filtrado revin
+wra	d2, 0		; escreve no delay d2 e limpa ACC
+
+; Segundo delay/reverb loop (d2)
+rda	d2#, 1
+mulx 	KRT
+rdfx	lp2, KRF
+wrlx	lp2, KRS
+rda	lap2a#, KLAP
+wrap	lap2a, -KLAP
+rda	lap2b#, KLAP
+wrap	lap2b, -KLAP
+rdax	revin, 1
+wra	d1, 0		; escreve no delay d1 e clear
+
+; Observação:
+; - Estrutura típica de reverb em 2 loops com allpasses e shelving LPF dentro do loop.
+; - rda ... wra indica routing entre delays d1/d2, criando feedback cruzado.
+
+; --------------------------
+; Obter saída do reverb e passar pela rede de chirp allpass
+; --------------------------
+
+rdax	lp1,1    ; lê LPF estado do loop 1
+rdax	lp2,1    ; lê LPF estado do loop 2
+; rda revout,1  ; instrução removida (não usada)
+
+; Sequência extensa de rda/apN e wrap — passa o sinal por muitos allpasses (chirp)
+rda	ap1#, KAP
+wrap	ap1, -KAP
+rda	ap2#, KAP
+wrap	ap2, -KAP
+...
+rda	ap37#, KAP
+wrap	ap37, -KAP
+; ap38..ap42 comentados (provavelmente limitação de memória)
+
+; Observação:
+; - Cada bloco rda/ wrap implementa um todos-pass (modificando fase e alisando a resposta)
+; - Muitos stages = reverb mais denso e difuso (use com cuidado pois aumenta uso de memória CPU)
+
+; --------------------------
+; Novo bloco: tone shaping do reverb
+; --------------------------
+
+; process tone shaping for reverb output 
+rdax	temp, -1
+mulx	kfil
+rdax	temp, 1
+wrax	temp, 1
+wrax	spring,0
+
+; Explicação:
+; - Parece que pega output acumulado (temp), aplica mulx por kfil (coef de tom do pot0),
+;   escreve de volta temp e também armazena em 'spring' (reg8) — que será mixado mais adiante.
+; - Dependendo de onde temp vem (ACC), isto é o onde a saída do banco APs deveria estar
+;   sendo armazenada para mix.
+
+; --------------------------
+; Mistura output (dry + reverb) e saída
+; --------------------------
+
+rdax	mono, -1      ; lê sinal dry guardado em 'mono' (reg0), com sinal invertido?
+rdax	spring,1	    ; lê sinal reverb/spring em ACC
+mulx	pot2		; multiplica por pot2 (mix) para controlar nível do reverb
+rdax	mono,1        ; lê dry de novo
+wrax	dacl, 1	    ; grava saída no DAC esquerdo
+wrax	dacr, 0	    ; grava saída no DAC direito (ou cópia)
+
+
+; --------------------------
+; LFO smoothing: modulação de endereços dos APs
+; --------------------------
+
+cho	rda,sin0,sin|reg|compc,lap1b+25
+cho	rda,sin0,sin,lap1b+26
+wra	lap1b+50,0
+cho	rda,sin0,cos|reg|compc,lap2b+25
+cho	rda,sin0,cos,lap2b+26
+wra	lap2b+50,0
+
+; Explicação:
+; - Usa o LFO sin0 para modular leituras (rda) de endereços dentro dos buffers lap1b/lap2b
+;   (isso "smear" ou modula ligeiramente os delays/allpasses, comportamento de chorus/ambience)
+; - cho rda, ... é um modo de escolher/modular acesso a memória; compc indica uso de comparação e companding?
+; - Escreve valores em offsets +25, +26, +50 — manipulação de tabela/offset para criar movimento no reverb.
+
+; --------------------------
+; Fim do código
+; --------------------------
+
+; End 

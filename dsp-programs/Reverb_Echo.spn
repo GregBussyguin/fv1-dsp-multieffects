@@ -1,0 +1,116 @@
+; room-reverb-3-4-5.spcd
+; Pot 0: Delay (tempo de atraso)
+; Pot 1: Repeats (número de repetições / feedback)
+; Pot 2: Damping (perda em altas frequências / amortecimento)
+; ------------------------------------------------------------
+
+;------ Entrada de sinal
+;------ Leitura do potenciômetro 0 (controle de delay)
+;------ Escala e offset para limitar o range de delay
+
+RDAX POT0,1.0000000000      ; Lê o valor do potenciômetro 0 (Delay)
+SOF 0.6400000000,0.3600000000 ; Ajusta escala (ganho 0.64) e offset (0.36)
+WRAX REG0,0.0000000000      ; Armazena valor ajustado em REG0
+
+;------ Smoother (filtro para suavizar variações do pot)
+RDAX REG0,1.0000000000      ; Lê valor atual do delay ajustado
+RDFX REG1,0.0028321367      ; Aplica coeficiente de suavização (filtro passa-baixa)
+WRAX REG1,0.0000000000      ; Salva resultado suavizado em REG1
+
+;------ Pot 1 - Feedback (número de repetições)
+RDAX POT1,1.0000000000      ; Lê potenciômetro 1 (repeats)
+SOF 0.5800000000,0.4200000000 ; Aplica escala e offset
+WRAX REG5,0.0000000000      ; Salva em REG5 (controle de feedback)
+
+;------ ThreeTap Delay Line 1
+RDAX REG3,0.8912509381      ; Lê valor anterior do delay (com atenuação)
+MULX REG5                   ; Multiplica pelo controle de feedback
+RDAX ADCL,1.0000000000      ; Soma o sinal de entrada (canal esquerdo)
+WRA 0,0.0                   ; Escreve no início da memória de delay
+CLR                         ; Limpa acumulador
+OR $007FFF00                ; Ajuste de ponteiro (máscara)
+MULX REG1                   ; Multiplica pelo tempo de delay suavizado
+SOF 0.1519454956,0.0080276489 ; Escala + offset do tempo de atraso
+WRAX ADDR_PTR,0.0000000000  ; Define o ponteiro da memória de delay
+RMPA 1.0                    ; Lê amostra atrasada
+WRAX REG6,0.0000000000      ; Armazena em REG6 (tap 1)
+
+;------ ThreeTap Delay Line 2
+RDAX REG4,0.8912509381
+MULX REG5
+RDAX ADCL,1.0000000000
+WRA 5242,0.0                ; Delay intermediário (posição na RAM)
+CLR
+OR $007FFF00
+MULX REG1
+SOF 0.1898666382,0.1699661255
+WRAX ADDR_PTR,0.0000000000
+RMPA 1.0
+WRAX REG7,0.0000000000      ; Armazena em REG7 (tap 2)
+
+;------ Pot 2 - Damping (perda de altas frequências)
+RDAX POT2,1.0000000000
+SOF 0.7600000000,0.2400000000 ; Escala + offset
+WRAX REG8,0.0000000000      ; Guarda controle de amortecimento em REG8
+
+;------ LPF 1P (Filtro passa-baixa 1 polo) - Tap 1
+RDAX REG6,0.5095391793
+RDAX REG10,-0.5095391793
+MULX REG8
+RDAX REG10,1.0000000000
+WRAX REG10,0.0000000000
+
+;------ Feedback In 2
+RDAX REG10,1.0000000000
+WRAX REG3,0.0000000000
+
+;------ ThreeTap Delay Line 3
+RDAX REG2,0.8912509381
+MULX REG5
+RDAX ADCL,1.0000000000
+WRA 11792,0.0
+CLR
+OR $007FFF00
+MULX REG1
+SOF 0.1138504028,0.3658248901
+WRAX ADDR_PTR,0.0000000000
+RMPA 1.0
+WRAX REG11,0.0000000000     ; Armazena em REG11 (tap 3)
+
+;------ LPF 1P - Tap 3
+RDAX REG11,0.5095391793
+RDAX REG13,-0.5095391793
+MULX REG8
+RDAX REG13,1.0000000000
+WRAX REG13,0.0000000000
+
+;------ Feedback In 1
+RDAX REG13,1.0000000000
+WRAX REG2,0.0000000000
+
+;------ LPF 1P - Tap 2
+RDAX REG7,0.5095391793
+RDAX REG15,-0.5095391793
+MULX REG8
+RDAX REG15,1.0000000000
+WRAX REG15,0.0000000000
+
+;------ Feedback In 3
+RDAX REG15,1.0000000000
+WRAX REG4,0.0000000000
+
+;------ Mixer 3:1 (mistura dos três taps)
+RDAX REG11,1.0000000000
+WRAX REG16,0.0000000000
+RDAX REG6,1.0000000000
+RDAX REG16,1.0000000000
+WRAX REG16,0.0000000000
+RDAX REG7,1.0000000000
+RDAX REG16,1.0000000000
+WRAX REG16,0.0000000000
+
+;------ Saída estéreo
+RDAX ADCL,1.0000000000       ; Sinal direto (dry)
+RDAX REG16,0.3548133892      ; Sinal processado (wet)
+WRAX DACL,1.0000000000       ; Saída canal esquerdo
+WRAX DACR,0.0000000000       ; Saída canal direito (mono duplicado)

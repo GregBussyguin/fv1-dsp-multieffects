@@ -1,0 +1,142 @@
+;---------------------------------------------
+; Pot 0: Reverb Time   -> controla o tempo de decaimento
+; Pot 1: Tone          -> controla o brilho (mais ou menos altas)
+; Pot 2: Mix           -> mistura entre sinal limpo e processado
+;---------------------------------------------
+
+;------ Entrada e leitura dos potenciômetros
+RDAX POT0,1.0000000000       ; lê potenciômetro 0 (reverb time)
+RDFX REG0,0.0028321367       ; aplica “smoothing” (suaviza variações rápidas)
+WRAX REG0,0.0000000000       ; salva o valor suavizado em REG0
+
+;------ Constante usada mais à frente no processamento (0.707 ≈ -3dB)
+SOF 0.0000000000,0.7070000000
+WRAX REG1,0.0000000000
+
+;------ Escala e offset do tempo de reverb
+RDAX REG0,1.0000000000
+SOF 0.7500000000,0.0000000000 ; multiplica o tempo de reverb por 0.75
+WRAX REG2,0.0000000000        ; guarda valor escalonado em REG2
+
+;------ Inicialização de registradores para o modo RUN (executar reverb)
+SKP RUN ,6                    ; salta as próximas 6 linhas ao rodar (evita reset contínuo)
+WRAX REG8,0.0000000000
+WRAX REG9,0.0000000000
+WRAX REG10,0.0000000000
+WRAX REG11,0.0000000000
+WRAX REG12,0.0000000000
+
+;------ Carrega parâmetros de delay principal
+WLDS 0,20,100                 ; define o LFO (Low-Frequency Oscillator) – usado para modulação leve
+
+;------ Endereçamento da memória de delay
+RDAX REG2,0.1000000000        ; usa parte do Pot0 para variar o tamanho do delay
+WRAX ADDR_PTR,0.0000000000    ; define ponteiro de memória para delays
+
+;------ Entrada principal (sinal analógico)
+RDAX ADCL,0.7079457844        ; lê canal esquerdo e atenua ~ -3dB
+WRA 0,0.0                     ; escreve no início da RAM (delay buffer)
+RMPA 1.0                      ; lê valor atrasado
+WRA 3277,1.0                  ; grava novamente na posição 3277 (delay 1)
+
+;------ Conjunto de delays e allpass filters (difusão inicial)
+RDA 10549,0.5
+WRAP 10278,-0.5
+RDA 10983,0.5
+WRAP 10550,-0.5
+RDA 11753,0.5
+WRAP 10984,-0.5
+RDA 12745,0.5
+WRAP 11754,-0.5
+WRAX REG4,0.0000000000        ; salva saída intermediária
+
+;------ Filtro tonal controlado por Pot1
+RDA 27187,0.5
+MULX POT1                     ; multiplica pelo “tone” → define o brilho
+RDAX REG4,1.0000000000
+RDA 14515,0.5
+WRAP 13446,-0.5
+RDA 15805,-0.5
+WRAP 14516,0.5
+RDA 18049,0.5
+WRAP 15806,-0.5
+
+;------ Bloco de difusão com feedback e filtros internos
+RDFX REG10,0.0200000000
+WRHX REG10,-0.5000000000
+WRAX REG5,-1.0000000000
+RDFX REG8,0.5000000000
+WRHX REG8,-1.0000000000
+MULX REG1                      ; aplica constante 0.707 (-3dB)
+RDAX REG5,1.0000000000
+WRA 18050,0.0
+
+;------ Segunda seção de difusão (outro caminho estéreo simulado)
+RDA 20387,-0.5
+MULX POT1
+RDAX REG4,1.0000000000
+RDA 21355,0.5
+WRAP 20388,-0.5
+RDA 22723,0.5
+WRAP 21356,-0.5
+RDA 24793,-0.5
+WRAP 22724,0.5
+RDFX REG11,0.0200000000
+WRHX REG11,-0.5000000000
+WRAX REG5,-1.0000000000
+RDFX REG9,0.5000000000
+WRHX REG9,-1.0000000000
+MULX REG1
+RDAX REG5,1.0000000000
+WRA 24794,0.0
+
+;------ Mistura de múltiplas linhas de atraso para densidade do reverb
+RDA 3377,1.0
+RDA 12987,0.5
+WRAP 12746,-0.5
+WRAX REG5,1.0000000000
+
+;------ Feedback final com damping (redução de agudos)
+RDFX REG12,0.1000000000
+WRHX REG12,-1.0000000000
+MULX REG1
+RDAX REG5,1.0000000000
+WRA 3378,0.0
+
+;------ Etapas adicionais de delay e difusão (criam o "tamanho" do hall)
+RDA 4277,1.0
+RDA 13445,0.5
+WRAP 12988,-0.5
+WRA 4278,0.0
+RDA 5978,0.5
+RDA 5533,0.8
+RDA 6686,0.8
+RDA 7377,0.7
+RDA 20387,0.7
+RDA 27187,0.8
+WRAX REG6,0.0000000000       ; sinal de saída do bloco de reverb
+
+;------ Pequena modulação (chorus) para enriquecer o reverb
+CHO RDA,0,REG | COMPC,15906
+CHO RDA,0,0,15907
+WRA 16006,0.0
+CHO RDA,0,COS  | REG | COMPC,22824
+CHO RDA,0,COS ,22825
+WRA 22924,0.0
+
+;------ LPF 1P (Filtro passa-baixa de 1 polo) para suavizar as repetições
+RDAX REG6,1.0000000000
+RDFX REG14,0.4935583443
+WRAX REG14,0.0000000000
+
+;------ Crossfade (mistura Dry/Wet controlada por Pot2)
+RDAX ADCL,-1.0000000000       ; remove sinal direto
+RDAX REG14,1.0000000000       ; adiciona o sinal processado (wet)
+MULX POT2                     ; controla a proporção Dry/Wet
+RDAX ADCL,1.0000000000        ; mistura novamente com o sinal limpo
+WRAX REG15,0.0000000000       ; armazena sinal final
+
+;------ Saída estéreo (aqui apenas canal esquerdo ativo)
+RDAX REG15,1.0000000000
+WRAX DACL,1.0000000000
+WRAX DACR,0.0000000000

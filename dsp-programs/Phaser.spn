@@ -1,0 +1,480 @@
+;Pot0 = Phase rate (manual if fully CCW) 
+;Pot1 = Sweep width (or manual) 
+;Pot2 = Num of Stages (4,6,8,10) 
+; -> mapa dos potenciómetros / controles do pedal
+
+;register equates: 
+; -> seção de definições de registradores (aliases para regX)
+
+equ   mono   reg0 
+; define 'mono' como reg0 — usado para armazenar o sinal mono mixado
+
+;equ   lp1   reg1 
+;equ   lp2   reg2 
+; linhas comentadas — possivelmente reservadas para low-pass se necessário
+
+equ   phase   reg3 
+; define 'phase' em reg3 — registrador que guarda o valor de modulação (variação de fase)
+
+equ   p1   reg4 
+; p1 = reg4, estágio 1 do phaser (um dos nodos/allpass buffers)
+
+equ   p2   reg5 
+; p2 = reg5, estágio 2 do phaser
+
+equ   p3   reg6 
+; p3 = reg6, estágio 3 do phaser
+
+equ   p4   reg7 
+; p4 = reg7, estágio 4 do phaser
+
+equ   p5   reg8 
+; p5 = reg8, estágio 5 do phaser
+
+equ   p6   reg9 
+; p6 = reg9, estágio 6 do phaser
+
+equ   p7   reg10 
+; p7 = reg10, estágio 7 do phaser
+
+equ   p8   reg11 
+; p8 = reg11, estágio 8 do phaser
+
+equ   p9   reg12 
+; p9 = reg12, estágio 9 do phaser
+
+equ   p10   reg13 
+; p10 = reg13, estágio 10 do phaser
+
+equ   temp   reg14 
+; temp = reg14, registrador temporário para manipulações intermediárias
+
+equ   temp1   reg15 
+; temp1 = reg15, outro temporário (usado frequentemente como armazenamento de entrada)
+
+;clear registers and initialize LFOs: 
+; -> inícia limpeza de registradores e configura LFOs
+
+skp   run,endclr 
+; se o processador estiver em modo RUN, pula para endclr — padrão de inicialização/loop
+
+;wrax   lp1,0 
+;wrax   lp2,0 
+; essas escritas em lp1/lp2 estão comentadas — não usadas atualmente
+
+wlds   sin0,12,100     ;sin0 used for phaser operations 
+; gera tabela/seno (wlds) em SIN0 com frequência 12 e amplitude 100 — LFO para phaser
+
+wlds   sin1,0,32767    ;sin1 used for LFO 
+; gera tabela/seno (wlds) em SIN1 com frequência 0 e amplitude máxima 32767 — LFO secundário
+
+endclr: 
+; label endclr — ponto de continuação após inicialização
+
+;sum inputs to mono: 
+; mistura canais de entrada em mono (L+R * 0.5 cada)
+
+rdax   adcl, 0.5 
+; lê o canal ADC esquerdo (adcl) multiplicado por 0.5 no acumulador (metade do ganho)
+
+rdax   adcr, 0.5 
+; lê o canal ADC direito (adcr) multiplicado por 0.5 e soma ao acumulador (agora ACC = 0.5*L + 0.5*R)
+
+wrax   mono, 0 
+; grava o valor de ACC em 'mono' (reg0) — armazena sinal mono para ser usado depois
+
+;Do phase shifter from sin1 
+; Manual or LFO mode test 
+; bloco que decide entre modo LFO automático ou modo manual (controle direto)
+
+ldax    pot0           ;read pot0, if it's zero then accumulator will be zero, else it will be positive 
+; carrega pot0 no ACC (verifica se pot0 = 0 para selecionar modo manual ou LFO)
+
+skp    zro, MANUAL      ;if zero, then skip to MANUAL otherwise do LFO stuff 
+; se ACC zero, pula para etiqueta MANUAL (modo sem LFO). Caso contrário, continua para configurar LFO
+
+;LFO stuff 
+; configuração do LFO quando pot0 indica modo LFO
+
+rdax   pot0, 1 
+; lê pot0 com ganho 1 no ACC (recupera valor para cálculo de taxa)
+
+mulx   pot0 
+; multiplica ACC por pot0 novamente — cria não-linearidade (pot0^2) para resposta sensível
+
+sof   0.12, 0.003 
+; escala/offset: transforma o resultado no intervalo desejado para controlar a taxa do sin1 (ajuste fino)
+
+wrax   sin1_rate, 0 
+; escreve sin1_rate (registro interno do LFO sin1) com o valor calculado — ajusta velocidade do LFO
+
+cho   rdal, sin1      ;read sin1 as +/-1 
+; leitura condicional do vetor sin1 (rdal) — coloca valor seno em ACC (range +/-1)
+
+sof   0.5,0.5      ;make positive only sin ranges 0 to 1 
+; aplica escala/offset: converte sinal senoidal de -1..1 para 0..1
+
+log   0.5,0 
+; aplica logaritmo base/escala (transformação de curva) — suaviza resposta
+
+exp   1,0      ;square root function 
+; aplica função exponencial/raiz para ajustar curvatura (juntas, log+exp implementam sqrt-like)
+
+sof   1,-0.5      ;make +/-0.5 
+; centra o sinal novamente em torno de zero com amplitude +/-0.5
+
+sof   1.999,0      ;make +/-1 again 
+; escala para recuperar amplitude +/-1 (multiplica por ~2)
+
+mulx   pot1      ;pot1 controls phaser depth 
+; multiplica pelo pot1 — assim a profundidade (width) do sweep é controlada por pot1
+
+sof   0.26,0.72 
+; aplica escala/offset final para mapear o sinal para o intervalo desejado de modulação (ajuste da profundidade)
+
+skp    gez, PHASER   ;accumulator will always be positive so skip to PHASER: 
+; como ACC está positivo (modo LFO), pula para PHASER para aplicar o valor calculado
+
+; -----------------------
+MANUAL: 
+; bloco para modo manual — quando pot0 = 0, usa pot1 direto sem LFO
+
+rdax   pot1, 1 
+; lê pot1 no ACC (varredura/depth manual)
+
+mulx    pot1   ;multiply by pot1 for variable range 
+; multiplica pot1 por si mesmo para dar maior sensibilidade/curva não-linear
+
+sof   -.999,.999 
+; escala/offset para limitar e centralizar o valor em um intervalo aproximado (-0.999 .. 0.999)
+
+log   0.9, 0 
+; aplica log para suavizar a curva de resposta
+
+exp   1,0 
+; aplica exp (comportamento combinado para dar resposta desejada)
+
+; -----------------------
+PHASER: 
+; etiqueta PHASER — aqui o código grava o valor final de modulação e executa o phaser
+
+wrax    phase,0   ;write to modulation register 
+; grava o valor atual de modulação em 'phase' (reg3) — será usado para multiplicações
+
+rdax   mono, 1/64   ;input to phase shift network 
+; lê 'mono' com ganho 1/64 (reduz nível de entrada antes de enviar pelos estágios do phaser)
+
+wrax   temp1, 0   ; save it away 
+; grava este valor reduzido em temp1 (reg15) para uso em cada estágio do phaser
+
+; pot ship routines for selecting number of stages 
+; bloco que interpreta pot2 para selecionar 4/6/8/10 estágios
+
+rdax   pot2, 1 
+; lê pot2 no ACC para decidir número de estágios
+
+and   %01100000_00000000_00000000     ;mask off only 2 bits, leaving only 4 possibilities 
+; aplica máscara bitwise para extrair 2 bits relevantes de pot2 (mapeia pot2 para 4 posições discretas)
+
+skp   zro,STAGES4   ;if zero, the skip over other code to reverb1 
+; se resultado zero -> pular para STAGES4 (4 estágios). Se não, segue diminuindo ACC para testar outras opções
+
+sof   1,-0.25   ;subtract 1/4 
+; subtrai 0.25 do ACC para deslocar o range (preparando próximo teste)
+
+skp   zro,STAGES6   ;if zero, skip over other code to reverb2 
+; se zero agora -> vai para STAGES6 (6 estágios)
+
+sof   1,-0.25   ;subtract 1/4 
+; subtrai mais 0.25 (avança no mapeamento)
+
+skp   zro,STAGES8   ;if zero, skip over other code to reverb3 
+; se zero agora -> vai para STAGES8 (8 estágios)
+
+clr       ;clear the accumulator, there's 1/4 left in it! 
+; caso nenhum teste tenha sido zero, limpa ACC — isso corresponde ao caso STAGES10 (10 estágios)
+
+; -----------------------
+STAGES10: 
+; bloco que aplica processamento para os estágios quando 10 estágios selecionados
+; cada bloco lê pX, aplica multiplicação por 'phase' e alterna sinal (implementa Allpass-like behavior)
+
+rdax   p1,1 
+; lê p1 (valor armazenado do estágio 1) no ACC
+
+wrax   temp,1 
+; escreve o valor no registrador temp (reg14) com ganho 1 — salva para uso subsequente
+
+mulx   phase 
+; multiplica ACC por 'phase' (modulação) — isto ajusta coeficiente do estágio
+
+rdax   temp1,1 
+; lê temp1 (entrada reduzida) no ACC para aplicar ao caminho do estágio
+
+wrax   p1,-1 
+; escreve em p1 o valor atual invertido (-1 multiplicador) — parte da fórmula do allpass expandido
+
+mulx   phase 
+; multiplica ACC por phase (aplica o mesmo coef ao segundo caminho)
+
+rdax   temp,1 
+; lê temp salvo anteriormente no ACC
+
+wrax   temp1,0 
+; escreve de volta temp como temp1 (estratégia de shifts entre registradores para o próximo estágio)
+
+; bloco acima se repete para p2
+rdax   p2,1 
+; lê p2 no ACC
+
+wrax   temp,1 
+; salva em temp
+
+mulx   phase 
+; multiplica por coef phase
+
+rdax   temp1,1 
+; lê temp1 (entrada) no ACC
+
+wrax   p2,-1 
+; escreve em p2 o valor invertido (parte do feedback do estágio)
+
+mulx   phase 
+; multiplica ACC por phase
+
+rdax   temp,1 
+; lê temp salvo
+
+wrax   temp1,0 
+; escreve temp de volta em temp1
+
+; -----------------------
+STAGES8: 
+; blocos para p3 e p4 (estágios 3 e 4), executados quando seleção exige 8+ estágios
+rdax   p3,1 
+; lê p3 no ACC
+
+wrax   temp,1 
+; salva em temp
+
+mulx   phase 
+; aplica coef phase
+
+rdax   temp1,1 
+; lê temp1 (entrada reduzida) no ACC
+
+wrax   p3,-1 
+; escreve p3 com sinal invertido (feed/combinação allpass)
+
+mulx   phase 
+; aplica phase
+
+rdax   temp,1 
+; lê temp
+
+wrax   temp1,0 
+; escreve temp em temp1
+
+rdax   p4,1 
+; lê p4
+
+wrax   temp,1 
+; salva
+
+mulx   phase 
+; aplica coef
+
+rdax   temp1,1 
+; lê entrada
+
+wrax   p4,-1 
+; escreve invertido
+
+mulx   phase 
+; aplica phase
+
+rdax   temp,1 
+; lê temp
+
+wrax   temp1,0 
+; escreve temp1
+
+; -----------------------
+STAGES6: 
+; blocos para p5 e p6 (estágios 5 e 6)
+rdax   p5,1 
+; lê p5
+
+wrax   temp,1 
+; salva
+
+mulx   phase 
+; aplica phase
+
+rdax   temp1,1 
+; lê entrada
+
+wrax   p5,-1 
+; escreve invertido
+
+mulx   phase 
+; aplica phase
+
+rdax   temp,1 
+; lê temp
+
+wrax   temp1,0 
+; escreve temp1
+
+rdax   p6,1 
+; lê p6
+
+wrax   temp,1 
+; salva
+
+mulx   phase 
+; aplica phase
+
+rdax   temp1,1 
+; lê entrada
+
+wrax   p6,-1 
+; escreve invertido
+
+mulx   phase 
+; aplica phase
+
+rdax   temp,1 
+; lê temp
+
+wrax   temp1,0 
+; escreve temp1
+
+; -----------------------
+STAGES4: 
+; blocos para p7..p10 (estágios 7 a 10). Mesmo padrão: ler pN, aplicar phase, escrever invertido, etc.
+rdax   p7,1 
+; lê p7
+
+wrax   temp,1 
+; salva
+
+mulx   phase 
+; aplica coef phase
+
+rdax   temp1,1 
+; lê entrada
+
+wrax   p7,-1 
+; escreve invertido
+
+mulx   phase 
+; aplica phase
+
+rdax   temp,1 
+; lê temp
+
+wrax   temp1,0 
+; escreve temp1
+
+rdax   p8,1 
+; lê p8
+
+wrax   temp,1 
+; salva
+
+mulx   phase 
+; aplica phase
+
+rdax   temp1,1 
+; lê entrada
+
+wrax   p8,-1 
+; escreve invertido
+
+mulx   phase 
+; aplica phase
+
+rdax   temp,1 
+; lê temp
+
+wrax   temp1,0 
+; escreve temp1
+
+rdax   p9,1 
+; lê p9
+
+wrax   temp,1 
+; salva
+
+mulx   phase 
+; aplica phase
+
+rdax   temp1,1 
+; lê entrada
+
+wrax   p9,-1 
+; escreve invertido
+
+mulx   phase 
+; aplica phase
+
+rdax   temp,1 
+; lê temp
+
+wrax   temp1,0 
+; escreve temp1
+
+rdax   p10,1 
+; lê p10
+
+wrax   temp,1 
+; salva
+
+mulx   phase 
+; aplica phase
+
+rdax   temp1,1 
+; lê entrada
+
+wrax   p10,-1 
+; escreve invertido
+
+mulx   phase 
+; aplica phase
+
+rdax   temp,1 
+; lê temp (última leitura antes de combinar saídas)
+
+; -----------------------
+sof   -2,0 
+; aplica operação sof com escala -2 e offset 0 — normalmente usado para somar/escala final do ACC (1/step)
+; (repete 6 vezes para combinar/normalizar acumulações dos estágios)
+
+sof   -2,0 
+; segunda aplicação do sof (ajuste/escala acumulada)
+
+sof   -2,0 
+; terceira aplicação
+
+sof   -2,0 
+; quarta aplicação
+
+sof   -2,0 
+; quinta aplicação
+
+sof   -2,0   ;output of phase shifter in acc 
+; sexta aplicação — após isso o ACC contém o resultado combinado do phase shifter
+
+rdax   mono,1 
+; lê 'mono' com ganho 1 e soma ao ACC (mistura sinal original ao sinal de phaser processado)
+
+wrax   dacl,1 
+; escreve o valor atual do ACC no DAC esquerdo (dacl) com ganho 1 — saída esquerda pronta
+
+sof   1,-0.04 
+; aplica sof para ajustar o ACC (escala 1 e offset -0.04) — normalmente prepara valor para saída direita ou atenua um pouco
+
+wrax   dacr,0  
+; escreve o ACC (após sof) no DAC direito (dacr) com ganho 0 — nota: uso de ganho 0 pode ser intencional para sincronização ou erro intencional; normalmente seria wrax dacr,1 para som estéreo
+; FIM

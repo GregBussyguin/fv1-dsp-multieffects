@@ -1,0 +1,58 @@
+; Reverse Delay 
+; Knut Helle 
+; June 2017 
+; 
+; POT0 = Reverse segment length 
+; 
+
+equ   length   32767        ; Define a constante 'length' com valor 32767 (tamanho lógico do buffer)
+equ   inc   512             ; Define a constante 'inc' com valor 512 (incremento usado para pular pela memória)
+; 
+mem   echo   length         ; Reserva 'length' palavras de memória para o buffer de delay chamado 'echo'
+; 
+equ   addr   reg0           ; Define símbolo 'addr' ligado ao registrador reg0 (usado para cálculos de endereço)
+equ   size   reg1           ; Define símbolo 'size' ligado ao registrador reg1 (valor do tamanho/segmento)
+; 
+; Startup Initialization ################################ 
+; 
+skp   RUN,   loop           ; Se já estiver em modo RUN (não é cold start), pula a inicialização e vai para 'loop'
+clr                        ; Zera o acumulador (ACC) — preparação para inicialização
+wrax   addr, 0             ; Escreve 0 em 'addr' (reg0) e limpa o acumulador — inicializa o registro de endereço
+loop:                      ; Rótulo 'loop' — início do ciclo principal
+; 
+; Reset address pointer ################################ 
+; 
+sof   0, 0.1               ; Adiciona 0.1 ao ACC (pequeno offset) — prepara escala com rdax/pot
+rdax   POT0, 0.9           ; Lê POT0 (controle do comprimento do segmento), soma 0.9 ao resultado (range ajustado)
+wrax   size, 0             ; Escreve o valor lido em 'size' (reg1) e limpa o acumulador — armazena tamanho/escala
+; 
+clr                        ; Limpa ACC antes do cálculo do endereço máximo
+or   length*256            ; Faz OR com (length * 256). Em FV-1 isso monta o valor de endereço máximo em formato fixo
+                          ; (equivale ao endereço final em palavras deslocadas — comentário: valor = length * 256)
+mulx   size                ; Multiplica (length*256) por 'size' -> obtém o endereço máximo escalado pelo pot
+rdax   addr, -1            ; Lê 'addr' e subtrai 1 do ACC (ou subtrai o valor do ACC de addr dependendo do modo) —
+                          ; neste ponto resulta na diferença entre max_addr e addr (com -1 offset)
+; 
+skp   GEZ, reset           ; Se ACC >= 0 (GEZ): o resultado não é negativo -> pula para 'reset'
+clr                        ; Caso contrário (ACC < 0) zera ACC — significa que addr > max_addr, então resetamos
+wrax   addr, 0             ; Escreve 0 em 'addr' (reg0) — reinicia o ponteiro de leitura quando excede o máximo
+reset:                     ; Rótulo 'reset' — continuação do fluxo normal após verificação
+; 
+; Set address pointer    USES '-1' instead og 1.0 for better accuracy ################### 
+; 
+clr                        ; ACC = 0 — preparar operação para calcular novo addr_ptr
+or   inc                   ; ACC = inc  (adiciona o valor do incremento)
+sof   -1, 0                ; Sof com -1,0 -> multiplica ACC por -1 (inverte o sinal do incremento)
+rdax   addr, -1            ; ACC = ACC + addr - 1   (adiciona o conteúdo de 'addr', com -1 para ajustar)
+sof   -1, 0                ; Multiplica ACC por -1 novamente -> ajusta sinal de volta
+wrax   addr, -1            ; Escreve ACC em 'addr' e depois decrementa o acumulador (flag -1) — atualiza 'addr'
+sof   -1, 0                ; Ajusta ACC para positivo (multiplica por -1 novamente preparando para escrever em ADDR_PTR)
+wrax   ADDR_PTR, 0        ; Escrita final: coloca ACC em ADDR_PTR (ponteiro usado por rmpa), limpa ACC
+                          ; Observação: esse conjunto de inversões com -1 é uma técnica para melhor precisão no FV-1
+; 
+; Audio In/Out   ########################################### 
+; 
+ldax   ADCL                ; Lê a entrada analógica do canal esquerdo (ADC Left) para ACC
+wra   echo, 0              ; Escreve o valor do ACC no cabeçalho do buffer 'echo' (head write), limpa ACC
+rmpa   1                   ; Realiza leitura a partir de memória usando ADDR_PTR (rmpa usa o ponteiro que definimos)
+wrax   DACL, 0             ; Escreve o conteúdo do ACC (a amostra lida do buffer) no DAC esquerdo (saída)
